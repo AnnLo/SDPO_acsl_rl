@@ -55,7 +55,7 @@ def run(args) -> None:
     llm = LLM(model=args.model, tokenizer=args.tokenizer or args.model, seed=args.seed,
               tensor_parallel_size=args.tp, max_model_len=args.max_model_len, gpu_memory_utilization=0.85)
     params = SamplingParams(n=args.n, temperature=args.temperature, top_p=args.top_p, max_tokens=args.max_tokens)
-    outputs = llm.chat([[dict(m) for m in p] for p in data["prompt"]], params)
+    outputs = llm.chat([[dict(m) for m in p] for p in data["prompt"]], params, chat_template_kwargs={"enable_thinking": False})
 
     jobs = []
     for i, (row, out) in enumerate(zip(data.itertuples(), outputs)):

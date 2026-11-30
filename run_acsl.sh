@@ -64,8 +64,24 @@ if [ "$EVAL" = 1 ]; then
   done
 fi
 
+RAY_ARGS="ray_kwargs.ray_init.num_cpus=$SLURM_CPUS_PER_TASK"
+if [ "${SLURM_NNODES:-1}" -gt 1 ]; then   # Ray cluster over all nodes: head on this node, a worker on each other one
+  NODES=($(scontrol show hostnames "$SLURM_JOB_NODELIST"))
+  HEAD=${NODES[0]}
+  ray start --head --port=6379 --num-cpus=$SLURM_CPUS_PER_TASK --num-gpus=4
+  srun --nodes=$((SLURM_NNODES - 1)) --ntasks-per-node=1 --nodelist="$(IFS=,; echo "${NODES[*]:1}")" \
+    --gres=gpu:4 --cpus-per-task=$SLURM_CPUS_PER_TASK \
+    bash -c "unset ROCR_VISIBLE_DEVICES; ray start --address=$HEAD:6379 --num-cpus=$SLURM_CPUS_PER_TASK --num-gpus=4 --block" &
+  sleep 30
+  export RAY_ADDRESS=$HEAD:6379
+  RAY_ARGS="trainer.nnodes=$SLURM_NNODES"   # num_cpus is not allowed when joining a running Ray cluster
+fi
+
 python -m verl.trainer.main_ppo --config-name "$CONFIG" \
-  ray_kwargs.ray_init.num_cpus=$SLURM_CPUS_PER_TASK actor_rollout_ref.model.path="$MODEL" "$@"
+  $RAY_ARGS actor_rollout_ref.model.path="$MODEL" \
+  trainer.rollout_data_dir="$PWD/output_logs/$EXPERIMENT/rollouts" \
+  trainer.validation_data_dir="$PWD/output_logs/$EXPERIMENT/validation" "$@"
+[ "${SLURM_NNODES:-1}" -gt 1 ] && ray stop
 
 CKPT="checkpoints/$EXPERIMENT"
 if [ "$EVAL" = 1 ] && [ -f "$CKPT/latest_checkpointed_iteration.txt" ]; then

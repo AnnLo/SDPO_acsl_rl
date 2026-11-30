@@ -1,14 +1,12 @@
 import json
 import os
-import sys
 from concurrent.futures import ThreadPoolExecutor
 
-sys.path.append("/leonardo_work/AIFAC_F02_1251/anna/SDPO_formai/src/code/utils")
-from reward_functions import (COMPILE_FLOOR, TEST_WEIGHT, extract_code_from_response,
-                              response_contains_acsl_annotation, run_function_tests, score_with_feedback)
+from verl.utils.reward_score.feedback.reward_functions import (extract_code_from_response, response_contains_acsl_annotation,
+                                                               run_function_tests, score_with_feedback)
 
 WORKERS = max(1, int(os.environ.get("SLURM_CPUS_PER_TASK", "16")) // 2)
-MAX_DETAIL_CHARS = 1500  # per detail field in the feedback text
+COMPILE_WEIGHT, TEST_WEIGHT = 1 / 3, 2 / 3   # verify=False: passing all tests is worth twice compiling; max 1.0
 
 
 def _score_full(solution_str, ground_truth):
@@ -26,26 +24,14 @@ def _score_no_verification(solution_str, ground_truth, acsl_weight):
     tests = run_function_tests(code, gt["test_main"], gt["num_tests"], "c")
     compiles, pass_rate = float(tests["compiled"]), float(tests["pass_rate"])
     has_acsl = bool(response_contains_acsl_annotation(acsl))
-    score = compiles * (COMPILE_FLOOR + TEST_WEIGHT * pass_rate) + acsl_weight * has_acsl
+    score = compiles * (COMPILE_WEIGHT + TEST_WEIGHT * pass_rate) + acsl_weight * has_acsl
     solved = compiles == 1.0 and pass_rate == 1.0 and (has_acsl or acsl_weight == 0)
 
     feedback = ""
-    if not solved:
-        lines = []
-        if not compiles:
-            lines.append("The function does not compile together with the test program.")
-        elif pass_rate < 1.0:
-            lines.append(f"The function compiles but passes only {pass_rate:.0%} of the tests.")
+    if not solved:  # failing tests or compiler error, in the style of the SDPO paper
+        feedback = tests["feedback"]
         if acsl_weight and not has_acsl:
-            lines.append("The response contains no ACSL contract (/*@ ... */) for the function.")
-        # whatever run_function_tests reports as text (compiler errors, failing tests, ...)
-        for key, value in tests.items():
-            if isinstance(value, str) and value.strip():
-                text = value.strip()
-                if len(text) > MAX_DETAIL_CHARS:
-                    text = text[:MAX_DETAIL_CHARS] + " ..."
-                lines.append(f"{key}:\n{text}")
-        feedback = "\n".join(lines)
+            feedback += "\n\nThe response contains no ACSL contract (/*@ ... */) for the function."
     return {"score": score, "feedback": feedback, "solved": float(solved),
             "compiles": compiles, "pass_rate": pass_rate, "has_acsl": float(has_acsl)}
 

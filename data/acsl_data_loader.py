@@ -107,7 +107,7 @@ def _assert_disjoint(train: Dataset, test: Dataset) -> None:
 
 def load_and_prep_generated_data_functional(drop_constant_tests: bool = False, dataset_path: str = DATASET_PATH,
                                             prompt_mode: str = "prove"):
-    """(train, test) from dataset_path (make_tests.py output), using rows with tests_ok.
+    """(train, test) from dataset_path (make_tests.py output), using rows with tests_ok and keep.
     prompt_mode: "prove" (default, the original prompt) or "code" (no ACSL); see SYSTEM_PROMPTS."""
     if prompt_mode not in SYSTEM_PROMPTS:
         raise ValueError(f"prompt_mode must be one of {list(SYSTEM_PROMPTS)}, not {prompt_mode!r}")
@@ -116,7 +116,7 @@ def load_and_prep_generated_data_functional(drop_constant_tests: bool = False, d
     except Exception as e:
         logger.error(f"[data] Error loading {dataset_path}: {e}")
         return None
-    rows = [r for r in rows if r.get("tests_ok")]
+    rows = [r for r in rows if r.get("tests_ok") and r.get("keep", True)]  # data without a keep field: all kept
     if drop_constant_tests:
         rows = [r for r in rows if _has_distinct_expected(r)]
     rows = _unique_statements(rows)

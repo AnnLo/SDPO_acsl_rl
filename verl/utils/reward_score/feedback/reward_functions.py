@@ -161,8 +161,37 @@ def run_test_index(exec_path: str, i: int, timeout: float = 5.0, mem_gb: float =
     return False, f"Test {i}: no result (the program printed something unexpected)."
 
 
+def _test_input(test_main: str, i: int) -> str:
+    """The input of test i: the C code of test_i, without its PASS/FAIL printing."""
+    m = re.search(rf"static void test_{i}\(void\) \{{\n(.*?)\n}}", test_main, re.DOTALL)
+    if not m:
+        return ""
+    body = re.sub(r"\s*\{ printf\(\"FAIL.*?; return; \}", "", m.group(1))
+    lines = [l.strip() for l in body.splitlines() if "PASS" not in l]
+    return _clip("\n".join(lines), 600)
+
+
+def _render_failure(test_main: str, i: int, msg: str) -> str:
+    """One failing test in the style of the SDPO paper's code feedback (LeetCode-like)."""
+    inp = _test_input(test_main, i)
+    m = re.match(rf"Test {i}: wrong result: (.*) expected (.*) got (.*)", msg, re.DOTALL)
+    if m:
+        return (f"Test Case {i + 1}: Wrong Answer\n\nInput\n{inp}\n\n"
+                f"Output\n{m.group(1)} = {m.group(3)}\n\nExpected\n{m.group(1)} = {m.group(2)}")
+    error = msg.split(": ", 1)[-1]  # runtime error, time limit, or unparsed message
+    return f"{error}\n\nLast Executed Input\n{inp}"
+
+
+def format_test_feedback(test_main: str, failures: List[Tuple[int, str]], max_tests_to_show: int = 2) -> str:
+    """Like the paper: a runtime error or timeout alone if there is one, otherwise the
+    shortest wrong answers, at most max_tests_to_show."""
+    errors = [f for f in failures if "wrong result" not in f[1]]
+    shown = errors[:1] or sorted(failures, key=lambda f: len(_test_input(test_main, f[0])) + len(f[1]))[:max_tests_to_show]
+    return _clip("\n\n".join(_render_failure(test_main, i, msg) for i, msg in shown), 2000)
+
+
 def run_function_tests(code: str, test_main: str, num_tests: int, language: str = "c") -> Dict:
-    """Returns compiled, passed, total, pass_rate and feedback (compile error or first failure)."""
+    """Returns compiled, passed, total, pass_rate and feedback (compile error or failing tests)."""
     result = {"compiled": False, "passed": 0, "total": num_tests, "pass_rate": 0.0, "feedback": ""}
     if not code:
         result["feedback"] = "No code block found in the answer."
@@ -172,12 +201,12 @@ def run_function_tests(code: str, test_main: str, num_tests: int, language: str 
         result["feedback"] = "Compilation failed:\n" + _clip(error, 1500)
         return result
     try:
-        failures = [msg for passed, msg in (run_test_index(exec_path, i) for i in range(num_tests)) if not passed]
+        failures = [(i, msg) for i in range(num_tests) for passed, msg in [run_test_index(exec_path, i)] if not passed]
     finally:
         shutil.rmtree(os.path.dirname(exec_path), ignore_errors=True)
     passed = num_tests - len(failures)
     result.update(compiled=True, passed=passed, pass_rate=passed / num_tests if num_tests else 0.0,
-                  feedback=failures[0] if failures else f"All {num_tests} tests passed.")
+                  feedback=format_test_feedback(test_main, failures) if failures else f"All {num_tests} tests passed.")
     return result
 
 
