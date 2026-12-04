@@ -8,13 +8,13 @@
 #SBATCH --output=/leonardo_work/AIFAC_F02_1251/anna/SDPO_acsl_rl/slurm_logs/wandb-upload-sdpo-%j.out
 # Uploads every SDPO experiment whose output_logs/<experiment>/training.log changed in the last
 # RECENT_MIN minutes (default 2 days) to W&B, every 10 min; resubmits itself before the 4 h limit.
-#   sbatch scripts/wandb_upload_sdpo.sh
-#   sbatch --export=ALL,EXPERIMENTS="sdpo_code_noverify other_exp" scripts/wandb_upload_sdpo.sh
+#   sbatch scripts/wandb_upload_all.sh
+#   sbatch --export=ALL,EXPERIMENTS="sdpo_code_noverify other_exp" scripts/wandb_upload_all.sh
 # Stop with: scancel -n wandb-upload-sdpo
 R=/leonardo_work/AIFAC_F02_1251/anna/SDPO_acsl_rl
-PROJECT=${PROJECT:-sdpo_acsl_rl}                  # W&B project
+PROJECT=${PROJECT:-sdpo_code_no_acsl_rl}                  # W&B project
 RECENT_MIN=${RECENT_MIN:-2880}
-source $R/env.sh
+source /leonardo_work/AIFAC_F02_1251/anna/env.sh
 source /leonardo_work/AIFAC_F02_1251/anna/sdpo_verl_env/bin/activate              # adjust if the env lives elsewhere
 U=$R/scripts/upload_verl_log_to_wandb.py
 
@@ -32,4 +32,4 @@ while [ "$(date +%s)" -lt "$end" ]; do
   done
   date; sleep 600
 done
-sbatch --export=ALL "$R/scripts/wandb_upload_sdpo.sh"
+sbatch --export=ALL "$R/scripts/wandb_upload_all.sh"

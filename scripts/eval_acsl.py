@@ -11,18 +11,19 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
-from verl.utils.reward_score.feedback.reward_functions import (COMPILE_FLOOR, PROOF_WEIGHT, TEST_WEIGHT, extract_code_from_response,
+from verl.utils.reward_score.feedback.acsl import COMPILE_WEIGHT as CODE_COMPILE_WEIGHT, TEST_WEIGHT as CODE_TEST_WEIGHT
+from verl.utils.reward_score.feedback.reward_functions import (format_problem, COMPILE_FLOOR, PROOF_WEIGHT, TEST_WEIGHT, extract_code_from_response,
                               frama_c_proof_fraction, response_contains_acsl_annotation,
                               run_frama_c_on_code, run_function_tests)
 
-METRICS = ["compiles", "all_tests", "acsl", "proof", "solved", "reward", "reward_no_verify"]
+METRICS = ["format_ok", "compiles", "all_tests", "acsl", "proof", "solved", "reward", "reward_no_verify"]
 WORKERS = max(1, int(os.environ.get("SLURM_CPUS_PER_TASK", "16")) // 2)
 
 
-def evaluate_response(response: str, test_main: str, num_tests: int, language: str = "c") -> dict:
+def evaluate_response(response: str, test_main: str, num_tests: int, language: str = "c", strict: bool = True) -> dict:
     """Each stage of the training reward, scored separately."""
     code, acsl = extract_code_from_response(response)
-    tests = run_function_tests(code, test_main, num_tests, language)
+    tests = run_function_tests(code, test_main, num_tests, language, strict)
     compiles, pass_rate = tests["compiled"], tests["pass_rate"]
     has_acsl = response_contains_acsl_annotation(acsl)
     proof, status = 0.0, None
@@ -30,6 +31,7 @@ def evaluate_response(response: str, test_main: str, num_tests: int, language: s
         output, status = run_frama_c_on_code(code, language)
         proof = frama_c_proof_fraction(output, status)
     return {
+        "format_ok": float(not format_problem(response)),   # one closed code block, nothing after it
         "compiles": float(compiles),
         "all_tests": float(pass_rate == 1.0),
         "acsl": float(has_acsl),
@@ -37,7 +39,7 @@ def evaluate_response(response: str, test_main: str, num_tests: int, language: s
         "solved": float(status == "ok" and proof >= 0.999),
         "reward": compiles * (COMPILE_FLOOR + TEST_WEIGHT * pass_rate) + PROOF_WEIGHT * proof,
         # the training reward without verification (reward_kwargs.verify=False, acsl_weight=0)
-        "reward_no_verify": compiles * (COMPILE_FLOOR + TEST_WEIGHT * pass_rate),
+        "reward_no_verify": compiles * (CODE_COMPILE_WEIGHT + CODE_TEST_WEIGHT * pass_rate),
     }
 
 
@@ -60,9 +62,10 @@ def run(args) -> None:
     jobs = []
     for i, (row, out) in enumerate(zip(data.itertuples(), outputs)):
         tests = json.loads(row.reward_model["ground_truth"])
-        jobs += [(i, c.text, tests["test_main"], int(tests["num_tests"])) for c in out.outputs]
+        strict = row.data_source != "mceval_c"  # McEval problems may need library functions (strlen, malloc, ...)
+        jobs += [(i, c.text, tests["test_main"], int(tests["num_tests"]), strict) for c in out.outputs]
     with ThreadPoolExecutor(WORKERS) as pool:
-        scores = list(pool.map(lambda j: evaluate_response(*j[1:], args.language), jobs))
+        scores = list(pool.map(lambda j: evaluate_response(*j[1:4], args.language, j[4]), jobs))
     samples = [{"problem": i, "response": text, **s} for (i, text, *_), s in zip(jobs, scores)]
 
     result = {"model": args.model, "n": args.n, "temperature": args.temperature, "top_p": args.top_p,

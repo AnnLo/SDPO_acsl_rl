@@ -26,6 +26,7 @@ ap.add_argument("--prompt-mode", default="prove", choices=["prove", "code"])
 ap.add_argument("--name", default="acsl", help="writes datasets/<name>/{train,test}.parquet")
 ap.add_argument("--drop-constant-tests", action="store_true")
 ap.add_argument("--val-size", type=int, default=0, help="problems taken from train for validation during training")
+ap.add_argument("--exclude", help="file whose lines start with a problem id to drop (e.g. scripts/check_tests.py output)")
 args = ap.parse_args()
 
 result = load_and_prep_generated_data_functional(args.drop_constant_tests, args.data, args.prompt_mode)
@@ -36,6 +37,9 @@ splits = {"train": train, "test": test}
 if args.val_size:
     parts = train.train_test_split(test_size=args.val_size, seed=42)
     splits.update(train=parts["train"], val=parts["test"])
+if args.exclude:   # dropped after splitting, so the remaining problems stay in the same split
+    drop = {line.split()[0] for line in open(args.exclude) if line.strip()}
+    splits = {split: ds.filter(lambda ex: str(ex["problem_id"]) not in drop) for split, ds in splits.items()}
 os.makedirs(f"datasets/{args.name}", exist_ok=True)
 for split, ds in splits.items():
     write_rowgrouped_large(Dataset.from_list([to_row(ex, split, "acsl") for ex in ds]),

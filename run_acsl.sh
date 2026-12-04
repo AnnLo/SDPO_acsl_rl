@@ -19,7 +19,7 @@ BASE=/leonardo_work/AIFAC_F02_1251/anna
 CONFIG=${1:?config name}; shift
 export EXPERIMENT=${EXPERIMENT:-"${CONFIG}_$(date +%Y%m%d)_${SLURM_JOB_ID:-local}"}
 export TASK=${TASK:-datasets/acsl} USER=${USER:-$(whoami)}
-MODEL=${MODEL:-$BASE/models/Qwen2.5-Coder-3B-Instruct}
+MODEL=${MODEL:-$BASE/models/Qwen3-8B}
 EVAL=${EVAL:-1}
 EVAL_SETS=${EVAL_SETS:-"datasets/mceval_c"}   # extra evaluation sets (folders with test.parquet), space-separated
 EVAL_N=${EVAL_N:-16}                          # samples per problem in the evaluations

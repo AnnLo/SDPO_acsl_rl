@@ -2,16 +2,20 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 
-from verl.utils.reward_score.feedback.reward_functions import (extract_code_from_response, response_contains_acsl_annotation,
-                                                               run_function_tests, score_with_feedback)
+from verl.utils.reward_score.feedback.reward_functions import (extract_code_from_response, format_problem,
+                                                               response_contains_acsl_annotation, run_function_tests,
+                                                               score_with_feedback)
 
 WORKERS = max(1, int(os.environ.get("SLURM_CPUS_PER_TASK", "16")) // 2)
-COMPILE_WEIGHT, TEST_WEIGHT = 1 / 3, 2 / 3   # verify=False: passing all tests is worth twice compiling; max 1.0
+COMPILE_WEIGHT, TEST_WEIGHT = 0.1, 0.9  # verify=False: compiling is required but earns very little by itself; max 1.0
 
 
 def _score_full(solution_str, ground_truth):
     """Compilation, tests and Frama-C proof (the original reward)."""
     tests = json.loads(ground_truth)
+    problem = format_problem(solution_str)
+    if problem:
+        return {"score": 0.0, "feedback": problem, "solved": 0.0}
     score, feedback = score_with_feedback(solution_str, tests["test_main"], tests["num_tests"], "c")
     return {"score": score, "feedback": feedback, "solved": float(not feedback)}
 
@@ -20,6 +24,9 @@ def _score_no_verification(solution_str, ground_truth, acsl_weight):
     """Compilation and tests only; Frama-C is not run. With acsl_weight > 0, a response that also contains
     ACSL annotations gets that much extra (a format check, not a proof)."""
     gt = json.loads(ground_truth)
+    problem = format_problem(solution_str)
+    if problem:   # cut off, or text after the code block: no reward, whatever the code
+        return {"score": 0.0, "feedback": problem, "solved": 0.0, "compiles": 0.0, "pass_rate": 0.0, "has_acsl": 0.0}
     code, acsl = extract_code_from_response(solution_str)
     tests = run_function_tests(code, gt["test_main"], gt["num_tests"], "c")
     compiles, pass_rate = float(tests["compiled"]), float(tests["pass_rate"])

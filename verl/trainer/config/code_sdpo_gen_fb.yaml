@@ -1,0 +1,9 @@
+defaults:
+  - code_sdpo_gen
+  - _self_
+
+# Same as code_sdpo_gen, plus the compiler/test feedback for failed answers in groups without a correct solution.
+actor_rollout_ref:
+  actor:
+    self_distillation:
+      include_environment_feedback: True

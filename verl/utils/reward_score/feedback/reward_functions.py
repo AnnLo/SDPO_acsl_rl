@@ -65,6 +65,18 @@ def supports_language(signature: str, language: str) -> bool:
     return normalize_language(language) == "c" or not _VLA_PARAM.search(signature)
 
 
+def format_problem(response: str) -> str:
+    """Why the answer breaks the required format, or "" if it is fine: the code must be one complete
+    fenced block with nothing after it (a cut-off answer has no closing fence)."""
+    response = response.split("</think>")[-1]
+    match = CODE_FENCE_PATTERN.search(response)
+    if not match:
+        return "Your answer has no complete code block: put the code in one ```c block and close it with ```."
+    if response[match.end():].strip():
+        return "Your answer continues after the code block. Write nothing after the closing ```."
+    return ""
+
+
 def extract_acsl_annotations(code: str) -> List[str]:
     if not code:
         return []
@@ -74,6 +86,7 @@ def extract_acsl_annotations(code: str) -> List[str]:
 
 def extract_code_from_response(response: str) -> Tuple[str, List[str]]:
     """First fenced block (an unclosed one if cut off, else the whole response) and its ACSL annotations."""
+    response = response.split("</think>")[-1]  # Qwen3: ignore drafts in the thinking part
     match = CODE_FENCE_PATTERN.search(response) or OPEN_FENCE_PATTERN.search(response)
     code = match.group(1).strip() if match else response.strip()
     return code, extract_acsl_annotations(code)
@@ -100,17 +113,25 @@ def _limit_resources(mem_bytes: int):
     return apply
 
 
+def _library_calls(object_file: str) -> List[str]:
+    """Library functions the object file calls, except memcpy/memset/memmove (gcc emits those itself)."""
+    out = subprocess.run(["nm", "-u", object_file], capture_output=True, text=True).stdout.split()
+    return sorted(s for s in out if s != "U" and not s.startswith("_") and s not in ("memcpy", "memset", "memmove"))
+
+
 def compile_with_test_main(code: str, test_main: str, language: str = "c",
-                           timeout: float = 60.0) -> Tuple[bool, Optional[str], str]:
+                           timeout: float = 60.0, strict: bool = True) -> Tuple[bool, Optional[str], str]:
     """Builds the function with the test program. Returns (success, exec_path, error);
-    the caller removes os.path.dirname(exec_path). A main() in `code` is ignored."""
+    the caller removes os.path.dirname(exec_path). A main() in `code` is ignored.
+    strict: no GNU extensions (e.g. nested functions, rejected by Frama-C) and no library calls, as the prompt asks."""
     if not code:
         return False, None, "empty"
     compiler, std, suffix = _toolchain(normalize_language(language))
     files = {"solution" + suffix: code, "tests" + suffix: test_main, "crash_guard.c": _CRASH_GUARD_C}
     steps = [
         ["gcc", "-std=gnu11", "-O2", "-c", "crash_guard.c", "-o", "crash_guard.o"],
-        [compiler, std, "-O2", *_INCLUDE_FLAGS, "-c", "solution" + suffix, "-o", "solution.o", "-Dmain=__model_main_ignored"],
+        [compiler, std, "-O2", *_INCLUDE_FLAGS, *(["-pedantic-errors"] if strict else []), "-c", "solution" + suffix,
+         "-o", "solution.o", "-Dmain=__model_main_ignored"],
         [compiler, std, "-O0", "-o", "prog", "solution.o", "tests" + suffix, "crash_guard.o", "-lm"],
     ]
     tmp = tempfile.mkdtemp(prefix="sol_")
@@ -123,6 +144,10 @@ def compile_with_test_main(code: str, test_main: str, language: str = "c",
             if result.returncode != 0:
                 shutil.rmtree(tmp, ignore_errors=True)
                 return False, None, result.stderr.strip()
+        library_calls = _library_calls(os.path.join(tmp, "solution.o")) if strict and suffix == ".c" else []
+        if library_calls:
+            shutil.rmtree(tmp, ignore_errors=True)
+            return False, None, "Library functions are not allowed: " + ", ".join(library_calls)
         return True, os.path.join(tmp, "prog"), ""
     except Exception as e:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -157,7 +182,7 @@ def run_test_index(exec_path: str, i: int, timeout: float = 5.0, mem_gb: float =
     if line == f"PASS {i}":
         return True, ""
     if line.startswith(f"FAIL {i}"):
-        return False, f"Test {i}: wrong result: " + _clip(line[len(f"FAIL {i}"):].lstrip(": "), 300)
+        return False, f"Test {i}: wrong result: " + line[len(f"FAIL {i}"):].lstrip(": ")
     return False, f"Test {i}: no result (the program printed something unexpected)."
 
 
@@ -174,11 +199,12 @@ def _test_input(test_main: str, i: int) -> str:
 def _render_failure(test_main: str, i: int, msg: str) -> str:
     """One failing test in the style of the SDPO paper's code feedback (LeetCode-like)."""
     inp = _test_input(test_main, i)
-    m = re.match(rf"Test {i}: wrong result: (.*) expected (.*) got (.*)", msg, re.DOTALL)
-    if m:
+    m = re.match(rf"Test {i}: wrong result: (.*?) expected (.*) got (.*)", msg, re.DOTALL)
+    if m:   # clip expected and got separately, so a long value never hides the other
+        what, expected, got = m.group(1), _clip(m.group(2), 300), _clip(m.group(3), 300)
         return (f"Test Case {i + 1}: Wrong Answer\n\nInput\n{inp}\n\n"
-                f"Output\n{m.group(1)} = {m.group(3)}\n\nExpected\n{m.group(1)} = {m.group(2)}")
-    error = msg.split(": ", 1)[-1]  # runtime error, time limit, or unparsed message
+                f"Output\n{what} = {got}\n\nExpected\n{what} = {expected}")
+    error = _clip(msg.split(": ", 1)[-1], 300)  # runtime error, time limit, or unparsed message
     return f"{error}\n\nLast Executed Input\n{inp}"
 
 
@@ -190,32 +216,42 @@ def format_test_feedback(test_main: str, failures: List[Tuple[int, str]], max_te
     return _clip("\n\n".join(_render_failure(test_main, i, msg) for i, msg in shown), 2000)
 
 
-def run_function_tests(code: str, test_main: str, num_tests: int, language: str = "c") -> Dict:
+def _first_error(stderr: str) -> str:
+    """gcc output up to the second error: the first error (with its context and notes) is usually the real one."""
+    lines = stderr.splitlines()
+    errors = [k for k, l in enumerate(lines) if ": error:" in l]
+    return "\n".join(lines[:errors[1]]) if len(errors) > 1 else stderr
+
+
+def run_function_tests(code: str, test_main: str, num_tests: int, language: str = "c", strict: bool = True) -> Dict:
     """Returns compiled, passed, total, pass_rate and feedback (compile error or failing tests)."""
     result = {"compiled": False, "passed": 0, "total": num_tests, "pass_rate": 0.0, "feedback": ""}
     if not code:
         result["feedback"] = "No code block found in the answer."
         return result
-    success, exec_path, error = compile_with_test_main(code, test_main, language)
+    success, exec_path, error = compile_with_test_main(code, test_main, language, strict=strict)
     if not success:
-        result["feedback"] = "Compilation failed:\n" + _clip(error, 1500)
+        result["feedback"] = "Compilation failed:\n" + _clip(_first_error(error), 1500)
         return result
     try:
         failures = [(i, msg) for i in range(num_tests) for passed, msg in [run_test_index(exec_path, i)] if not passed]
     finally:
         shutil.rmtree(os.path.dirname(exec_path), ignore_errors=True)
-    passed = num_tests - len(failures)
-    result.update(compiled=True, passed=passed, pass_rate=passed / num_tests if num_tests else 0.0,
-                  feedback=format_test_feedback(test_main, failures) if failures else f"All {num_tests} tests passed.")
+    passed = num_tests - len(failures)   # every test is judged on its own, also after a timeout
+    feedback = (f"Passed {passed} of {num_tests} tests.\n\n" + format_test_feedback(test_main, failures)) if failures else f"All {num_tests} tests passed."
+    result.update(compiled=True, passed=passed, pass_rate=passed / num_tests if num_tests else 0.0, feedback=feedback)
     return result
 
 
 
 def run_frama_c_wp(file_path: str, timeout: float = None) -> Tuple[str, str]:
-    """Runs `frama-c -wp -wp-rte`. Returns (stdout, status), status "ok", "timeout" or "error"."""
+    """Runs `frama-c -wp -wp-rte` with the provers in WP_PROVERS (default Alt-Ergo, then Z3).
+    Returns (stdout, status), status "ok", "timeout" or "error"."""
     timeout = FRAMA_C_TIMEOUT if timeout is None else timeout
     try:
-        result = subprocess.run(["frama-c", "-wp", "-wp-rte", file_path],
+        cache = ["-wp-cache", os.environ["WP_CACHE"]] if os.environ.get("WP_CACHE") else []   # e.g. WP_CACHE=none
+        result = subprocess.run(["frama-c", "-wp", "-wp-rte", "-wp-prover", os.environ.get("WP_PROVERS", "alt-ergo,z3"),
+                                 "-wp-timeout", os.environ.get("WP_TIMEOUT", "10"), *cache, file_path],
                                 capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         logger.info(f"Frama-C timed out after {timeout}s on {file_path}")
@@ -259,7 +295,8 @@ PROOF_WEIGHT = 0.5
 
 def _unproved_goals(wp_output: str) -> str:
     lines = [line for line in wp_output.splitlines()
-             if "Goal" in line and any(s in line.lower() for s in ("not tried", "unknown", "timeout"))]
+             if any(s in line for s in ("[Timeout]", "[Unknown]", "[Failure]"))
+             or ("Goal" in line and any(s in line.lower() for s in ("not tried", "unknown", "timeout")))]
     return "\n".join(lines) or wp_output.strip()[-500:] or "(Frama-C produced no output.)"
 
 

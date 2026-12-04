@@ -139,3 +139,14 @@ DOCKER_PLAN_GH200.md.frama-c/
 .frama-c/
 input.cnf
 datasets/*
+contracts_*.jsonl
+run_passrate.sh 
+run_gen_contracts.sh 
+scripts/check_tests.py
+scripts/gen_contracts.py
+scripts/plot_training_log.py
+scripts/pass_rate.py
+scripts/verify_contracts.py
+test_problems.jsonl
+train_problems.jsonl
+val_problems.jsonl

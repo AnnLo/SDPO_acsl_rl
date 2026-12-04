@@ -40,5 +40,5 @@ trainer:
   total_training_steps: 145
   test_freq: 29
   save_freq: 29
-  max_actor_ckpt_to_keep: 3
+  max_actor_ckpt_to_keep: 1
   resume_mode: auto
