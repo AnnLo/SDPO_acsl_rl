@@ -21,11 +21,12 @@ import torch
 import vllm
 from packaging import version
 
+from vllm.model_executor.layers.linear import LinearBase
+
 try:
     from vllm.model_executor.layers.fused_moe.layer import FusedMoE
-    from vllm.model_executor.layers.linear import LinearBase
-except ImportError as e:
-    raise ImportError("FP8 quantization not available") from e
+except ImportError:   # gone in vLLM 0.32; only needed for FP8 MoE rollouts, which we do not use
+    FusedMoE = type("FusedMoEUnavailable", (), {})
 
 logger = logging.getLogger(__name__)
 

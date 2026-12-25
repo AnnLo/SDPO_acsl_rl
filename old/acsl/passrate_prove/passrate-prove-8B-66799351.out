@@ -1,0 +1,6 @@
+Loading gcc/12.2.0
+  Loading requirement: zlib-ng/2.1.6-jkgunjc zstd/1.5.6-uq5yyux binutils/2.42
+== Qwen3-8B train
+{'format_ok/mean@8': 0.967, 'compiles/mean@8': 0.749, 'all_tests/mean@8': 0.472, 'acsl/mean@8': 0.978, 'proof/mean@8': 0.276, 'solved/mean@8': 0.194, 'reward/mean@8': 0.447, 'reward_no_verify/mean@8': 0.551, 'truncated/mean@8': 0.029, 'all_tests/pass@1': 0.472, 'all_tests/pass@4': 0.586, 'all_tests/pass@8': 0.638, 'solved/pass@1': 0.194, 'solved/pass@4': 0.254, 'solved/pass@8': 0.276, 'problems': 268}
+== Qwen3-8B valtest
+{'format_ok/mean@16': 0.867, 'compiles/mean@16': 0.649, 'all_tests/mean@16': 0.365, 'acsl/mean@16': 0.926, 'proof/mean@16': 0.213, 'solved/mean@16': 0.134, 'reward/mean@16': 0.361, 'reward_no_verify/mean@16': 0.438, 'truncated/mean@16': 0.133, 'all_tests/pass@1': 0.365, 'all_tests/pass@4': 0.421, 'all_tests/pass@8': 0.446, 'all_tests/pass@16': 0.483, 'solved/pass@1': 0.134, 'solved/pass@4': 0.153, 'solved/pass@8': 0.155, 'solved/pass@16': 0.155, 'problems': 58}

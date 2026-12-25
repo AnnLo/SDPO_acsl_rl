@@ -1,0 +1,55 @@
+defaults:
+  - baseline_grpo
+  - _self_
+
+# GRPO: the paper's GRPO baseline settings (experiments/rich_feedback/run_baseline_grpo.sh, inherited from
+# baseline_grpo -> user), except the longer prompts:
+# lr 1e-6, batch 32 problems x 8 rollouts, mini-batch 8 (4 updates per step), clip-high 0.28, no KL.
+# v2 used lr 1e-5 / mini-batch 32 (on-policy), which diverged at 8B and collapsed at 4B.
+# Validation: 16 samples per problem (temperature 0.6), every 5 steps; keeps the latest and the best checkpoint.
+vars:
+  dir: /leonardo_work/AIFAC_F02_1251/anna/SDPO_acsl_rl
+  log_dir: ${vars.dir}/output_logs
+  ckpt_dir: ${vars.dir}/checkpoints
+
+max_model_len: 14848   # prompt (2560) + response (12288)
+
+data:
+  max_prompt_length: 2560   # our prompts (system text + worked example) are longer than LCB's 2048
+  max_response_length: 12288   # paper 8192; Qwen3.5 reasons in comments and ~25% of answers hit 8192
+  seed: 42
+  val_files: ["${vars.dir}/${vars.task}/val.parquet"]   # validation during training; test.parquet is for the eval before and after
+
+actor_rollout_ref:
+  model:
+    enable_gradient_checkpointing: True
+  actor:
+    optim:
+      lr: 1e-6
+  rollout:
+    val_kwargs:
+      n: 16
+
+custom_reward_function:
+  path: ${vars.dir}/verl/utils/reward_score/feedback/c_code.py   # the C test reward (the file also holds the old ACSL reward)
+  name: compute_score_batch
+  reward_kwargs:
+    verify: False      # tests only, no Frama-C
+    acsl_weight: 0.0
+
+reward_model:
+  reward_manager: batch
+  use_reward_loop: False
+
+trainer:
+  n_gpus_per_node: 4
+  logger: [console, wandb]
+  project_name: sdpo-code-verl
+  max_actor_ckpt_to_keep: 1
+  resume_mode: auto
+  val_before_train: True
+  total_training_steps: 40
+  test_freq: 5
+  save_freq: 5            # must equal test_freq for save_best
+  save_best: True         # see RayPPOTrainer._update_best: keeps global_step_<latest> and global_step_<best>
+  best_metric: val-aux/c_code/solved/mean@16   # share of samples passing every test

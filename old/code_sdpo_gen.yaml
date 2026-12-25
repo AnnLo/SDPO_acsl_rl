@@ -29,7 +29,7 @@ actor_rollout_ref:
       success_reward_threshold: 1.0   # compiles and passes every test
 
 custom_reward_function:
-  path: ${vars.dir}/verl/utils/reward_score/feedback/acsl.py
+  path: ${vars.dir}/verl/utils/reward_score/feedback/c_code.py   # the C test reward (the file also holds the old ACSL reward)
   name: compute_score_batch
   reward_kwargs:
     verify: False
@@ -42,7 +42,7 @@ reward_model:
 trainer:
   n_gpus_per_node: 4
   logger: [console, wandb]
-  project_name: sdpo-acsl-verl
+  project_name: sdpo-code-verl
   total_training_steps: 145
   val_before_train: True   # validation score of the base model at step 0
   test_freq: 10            # validation every 10 steps (50 problems x 4 samples, a few minutes each)

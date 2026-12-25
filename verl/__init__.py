@@ -12,6 +12,31 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# --- compatibility with transformers 5 (Qwen3.5 needs it) ---
+import transformers as _tf
+
+if not hasattr(_tf, "AutoModelForVision2Seq"):   # renamed in transformers 5
+    _tf.AutoModelForVision2Seq = _tf.AutoModelForImageTextToText
+
+
+def _token_list_by_default(apply_chat_template):
+    """transformers 5 made apply_chat_template(tokenize=True) return a BatchEncoding; verl expects a token list."""
+    import functools
+
+    @functools.wraps(apply_chat_template)
+    def wrapper(self, *args, **kwargs):
+        if kwargs.get("tokenize", True) and "return_dict" not in kwargs:
+            kwargs["return_dict"] = False
+        return apply_chat_template(self, *args, **kwargs)
+
+    wrapper._verl_patched = True
+    return wrapper
+
+
+_base = _tf.PreTrainedTokenizerBase
+if int(_tf.__version__.split(".")[0]) >= 5 and not getattr(_base.apply_chat_template, "_verl_patched", False):
+    _base.apply_chat_template = _token_list_by_default(_base.apply_chat_template)
+
 import importlib
 import logging
 import os

@@ -13,6 +13,7 @@
 # limitations under the License.
 """Utils for tokenization."""
 
+import os
 import types
 import warnings
 
@@ -74,6 +75,11 @@ def hf_processor(name_or_path, **kwargs):
         transformers.ProcessorMixin: The pretrained processor.
     """
     from transformers import AutoConfig, AutoProcessor
+
+    # VERL_TEXT_ONLY=1 treats a vision-language checkpoint (Qwen3.5) as a text model: no processor, so
+    # plain 1-D position ids and no multimodal code paths. Our prompts are text only.
+    if os.environ.get("VERL_TEXT_ONLY") == "1":
+        return None
 
     try:
         processor = AutoProcessor.from_pretrained(name_or_path, **kwargs)

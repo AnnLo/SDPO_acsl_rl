@@ -33,7 +33,7 @@ source "$BASE/sdpo_verl_env/bin/activate"
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_DATASETS_OFFLINE=1 HF_HOME="$BASE/cache/hf"
 # Keep every compile cache out of the small $HOME quota
 export XDG_CACHE_HOME="$BASE/cache" TRITON_CACHE_DIR="$BASE/cache/triton" VLLM_CACHE_ROOT="$BASE/cache/vllm"
-export TORCHINDUCTOR_CACHE_DIR="$BASE/cache/inductor" FLASHINFER_WORKSPACE_BASE="$BASE/cache" VLLM_USE_FLASHINFER_SAMPLER=0
+export TORCHINDUCTOR_CACHE_DIR="$BASE/cache/inductor_$SLURM_JOB_ID" FLASHINFER_WORKSPACE_BASE="$BASE/cache" VLLM_USE_FLASHINFER_SAMPLER=0
 # Compute nodes have no internet: wandb logs offline into $WANDB_DIR; sync it live from a login node with
 #   scripts/wandb_live_sync.sh output_logs/<experiment>/wandb
 export WANDB_MODE=${WANDB_MODE:-offline} WANDB_DIR="$PWD/output_logs/$EXPERIMENT"

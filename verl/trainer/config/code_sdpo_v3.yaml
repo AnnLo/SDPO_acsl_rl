@@ -1,0 +1,58 @@
+defaults:
+  - sdpo
+  - _self_
+
+# SDPO without environment feedback: the paper's Section 3 settings (experiments/generalization/run_sdpo_all.sh).
+# Disjoint train/test problems; successful rollouts of the group are the teacher's only "feedback".
+# The SDPO settings (lr 1e-5, mini-batch 32, top-100 tokens, alpha 0.5 = Jensen-Shannon, teacher EMA 0.05) are the
+# defaults in sdpo.yaml and actor.yaml, so they are not repeated here; 10 warmup steps are added.
+# Validation: 16 samples per problem (temperature 0.6), every 5 steps; keeps the latest and the best checkpoint.
+vars:
+  dir: /leonardo_work/AIFAC_F02_1251/anna/SDPO_acsl_rl
+  log_dir: ${vars.dir}/output_logs
+  ckpt_dir: ${vars.dir}/checkpoints
+
+max_model_len: 27648   # teacher input: reprompt (14848) + response (12288) + 512 margin
+
+data:
+  max_prompt_length: 2560   # our prompts (system text + worked example) are longer than the paper's 2048
+  max_response_length: 12288   # paper 8192; Qwen3.5 reasons in comments and ~25% of answers hit 8192
+  seed: 42
+  val_files: ["${vars.dir}/${vars.task}/val.parquet"]   # validation during training; test.parquet is for the eval before and after
+
+actor_rollout_ref:
+  model:
+    enable_gradient_checkpointing: True
+  actor:
+    optim:
+      lr_warmup_steps: 10
+    self_distillation:
+      max_reprompt_len: 14848   # prompt (2560) + earlier answer or feedback (12288)
+      include_environment_feedback: False
+      success_reward_threshold: 1.0   # compiles and passes every test
+  rollout:
+    val_kwargs:
+      n: 16
+
+custom_reward_function:
+  path: ${vars.dir}/verl/utils/reward_score/feedback/c_code.py   # the C test reward (the file also holds the old ACSL reward)
+  name: compute_score_batch
+  reward_kwargs:
+    verify: False      # tests only, no Frama-C
+    acsl_weight: 0.0
+reward_model:
+  reward_manager: batch
+  use_reward_loop: False
+
+trainer:
+  n_gpus_per_node: 4
+  logger: [console, wandb]
+  project_name: sdpo-code-verl
+  max_actor_ckpt_to_keep: 1
+  resume_mode: auto
+  val_before_train: True
+  total_training_steps: 40
+  test_freq: 5
+  save_freq: 5            # must equal test_freq for save_best
+  save_best: True         # see RayPPOTrainer._update_best: keeps global_step_<latest> and global_step_<best>
+  best_metric: val-aux/c_code/solved/mean@16   # share of samples passing every test

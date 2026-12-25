@@ -30,6 +30,7 @@ from torch.distributed.tensor import DTensor
 import verl.utils.torch_functional as verl_F
 from verl import DataProto
 from verl.trainer.ppo.core_algos import agg_loss, compute_self_distillation_loss, get_policy_loss_fn, kl_penalty
+from verl.utils import chunked_logits
 from verl.utils.attention_utils import index_first_axis, pad_input, rearrange, unpad_input
 from verl.utils.device import get_device_id, get_device_name
 from verl.utils.fsdp_utils import FSDPModule, fsdp2_clip_grad_norm_
@@ -497,6 +498,38 @@ class DataParallelPPOActor(BasePPOActor):
                     topk_logps = full_topk_logps[:, -response_length - 1 : -1, :]
                     if return_topk_indices:
                         topk_indices = full_topk_indices[:, -response_length - 1 : -1, :]
+
+            elif (
+                chunked_logits.enabled()
+                and not self.use_fused_kernels
+                and not compute_all_logps
+                and not calculate_sum_pi_squared
+                and not multi_modal_inputs
+            ):  # padded sequences: per-token values in chunks, without the full logits (verl/utils/chunked_logits.py)
+                if chunked_logits.packing_enabled() and position_ids.dim() == 2:  # padding dropped
+                    log_probs, entropy, topk_logps, chunk_topk_indices = chunked_logits.forward_packed(
+                        model,
+                        input_ids,
+                        attention_mask,
+                        position_ids,
+                        micro_batch["responses"],
+                        temperature,
+                        k=distill_topk,
+                        topk_indices=topk_indices,
+                        calculate_entropy=calculate_entropy,
+                    )
+                else:
+                    log_probs, entropy, topk_logps, chunk_topk_indices = chunked_logits.forward(
+                        model,
+                        dict(input_ids=input_ids, attention_mask=attention_mask, position_ids=position_ids),
+                        micro_batch["responses"],
+                        temperature,
+                        k=distill_topk,
+                        topk_indices=topk_indices,
+                        calculate_entropy=calculate_entropy,
+                    )
+                if return_topk_indices:
+                    topk_indices = chunk_topk_indices
 
             else:  # not using rmpad and no ulysses sp
                 extra_args = {}

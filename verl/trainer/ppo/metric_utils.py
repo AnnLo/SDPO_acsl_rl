@@ -609,6 +609,15 @@ def process_validation_metrics(
                         ns_cache[n_resps] = gen_ns(n_resps)
                     ns = ns_cache[n_resps]
 
+                    # unbiased pass@n (Chen et al. 2021) for 0/1 variables such as solved; best@n above is a
+                    # bootstrap with replacement and comes out lower
+                    if all(v in (0, 1, True, False) for v in var_vals):
+                        c = int(sum(var_vals))
+                        for n in ns:
+                            metric[f"pass@{n}"] = (1.0 if n_resps - c < n else
+                                                   1.0 - float(np.prod([(n_resps - c - i) / (n_resps - i)
+                                                                        for i in range(n)])))
+
                     # compute best/worst metrics
                     for n in ns:
                         # compute best/worst metrics

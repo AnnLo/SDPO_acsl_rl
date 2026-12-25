@@ -26,6 +26,9 @@ import numpy as np
 import torch
 from tensordict.tensorclass import NonTensorData
 from torch import nn
+import transformers as _tf
+
+AutoModelForVision2Seq = getattr(_tf, "AutoModelForVision2Seq", _tf.AutoModelForImageTextToText)   # renamed in transformers 5
 from transformers import (
     AutoConfig,
     AutoModel,
@@ -33,7 +36,6 @@ from transformers import (
     AutoModelForImageTextToText,
     AutoModelForSequenceClassification,
     AutoModelForTokenClassification,
-    AutoModelForVision2Seq,
     GenerationConfig,
     MistralForSequenceClassification,
     PretrainedConfig,
@@ -619,7 +621,7 @@ def patch_valuehead_model(model) -> None:
 
 
 def load_valuehead_model(local_path, torch_dtype, model_config, trust_remote_code):
-    from transformers import AutoModelForCausalLM, AutoModelForTokenClassification, AutoModelForVision2Seq
+    from transformers import AutoModelForCausalLM, AutoModelForTokenClassification
 
     try:
         model = AutoModelForTokenClassification.from_pretrained(

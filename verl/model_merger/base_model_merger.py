@@ -24,9 +24,10 @@ from transformers import (
     AutoConfig,
     AutoModelForCausalLM,
     AutoModelForTokenClassification,
-    AutoModelForVision2Seq,
     GenerationConfig,
 )
+
+from verl.utils.model import AutoModelForVision2Seq  # renamed in transformers 5
 
 from verl.utils import hf_processor, hf_tokenizer
 

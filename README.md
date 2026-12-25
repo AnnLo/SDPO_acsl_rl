@@ -1,3 +1,5 @@
+> **C code experiments:** see [README_code.md](README_code.md) for our task, run scripts, configs and results.
+
 <div align="center">
 
 # Reinforcement Learning via Self-Distillation (SDPO)

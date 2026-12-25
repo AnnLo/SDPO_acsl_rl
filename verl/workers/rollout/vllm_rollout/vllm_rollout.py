@@ -237,8 +237,13 @@ class vLLMAsyncRollout(BaseRollout):
             return self._init_worker(*args, **kwargs)
         elif method == "load_model":
             return self._load_model(*args, **kwargs)
-        else:
+        elif hasattr(self.inference_engine, "execute_method"):
             return self.inference_engine.execute_method(method, *args, **kwargs)
+        else:   # vLLM >= 0.2x removed WorkerWrapperBase.execute_method
+            from vllm.v1.serial_utils import run_method
+
+            result = run_method(self.inference_engine, method, args, kwargs)
+            return result.get_output() if hasattr(result, "get_output") else result   # AsyncModelRunnerOutput
 
     async def resume(self, tags: list[str]):
         """Resume rollout weights or kv cache in GPU memory.
@@ -261,6 +266,11 @@ class vLLMAsyncRollout(BaseRollout):
             weights: A generator that yields the name of the weight tensor and the tensor itself.
         """
         peft_config, base_sync_done = kwargs.get("peft_config", None), kwargs.get("base_sync_done", False)
+        if os.environ.get("VERL_TEXT_ONLY") == "1":
+            # text-only training never uses the vision/audio encoders; vLLM keeps the checkpoint's copies (and its
+            # Gemma 4 12B has no slot for some of them, e.g. embed_vision.pos_embedding)
+            skip = ("vision_tower", "embed_vision", "audio_tower", "embed_audio", "visual.")
+            weights = ((n, t) for n, t in weights if not any(s in n for s in skip))
         if peft_config and base_sync_done:
             # In async mode, make sure the old lora is removed before adding the new one
             self.inference_engine.worker.remove_lora(VLLM_LORA_INT_ID)

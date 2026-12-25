@@ -1203,6 +1203,8 @@ class RayPPOTrainer:
         max_actor_ckpt_to_keep = (
             self.config.trainer.get("max_actor_ckpt_to_keep", None) if not remove_previous_ckpt_in_save else 1
         )
+        if self.config.trainer.get("save_best", False):
+            max_actor_ckpt_to_keep = None   # _prune_checkpoints keeps the latest and the best instead
         max_critic_ckpt_to_keep = (
             self.config.trainer.get("max_critic_ckpt_to_keep", None) if not remove_previous_ckpt_in_save else 1
         )
@@ -1245,6 +1247,53 @@ class RayPPOTrainer:
         )
         with open(local_latest_checkpointed_iteration, "w") as f:
             f.write(str(self.global_steps))
+        self._prune_checkpoints()
+
+    # --- trainer.save_best: keep the latest checkpoint (for resuming) and the one with the best validation score ---
+    # Validation runs before saving in each step, so with test_freq == save_freq every validated step is saved and
+    # the best one can be kept. The best step and score are stored in <default_local_dir>/best.json.
+
+    def _best_path(self):
+        return os.path.join(self.config.trainer.default_local_dir, "best.json")
+
+    def _read_best(self):
+        try:
+            with open(self._best_path()) as f:
+                return json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {}
+
+    def _update_best(self, val_metrics: dict):
+        """Records this step as the best one if its validation score beats every earlier trained step."""
+        if not self.config.trainer.get("save_best", False):
+            return
+        key = self.config.trainer.best_metric
+        if key not in val_metrics:
+            raise KeyError(f"trainer.best_metric={key!r} is not a validation metric; there are: {sorted(val_metrics)}")
+        value = float(val_metrics[key])
+        best = self._read_best()
+        if self.global_steps == 0:   # the base model: logged for reference, never "best" (it has no checkpoint)
+            best["base"] = value
+        elif "step" not in best or value > best["value"]:
+            best.update(step=self.global_steps, value=value, metric=key)
+            print(f"New best validation {key} = {value:.4f} at step {self.global_steps}")
+        os.makedirs(self.config.trainer.default_local_dir, exist_ok=True)
+        with open(self._best_path(), "w") as f:
+            json.dump(best, f, indent=1)
+
+    def _prune_checkpoints(self):
+        """Deletes every global_step_* folder except the latest and the best."""
+        if not self.config.trainer.get("save_best", False):
+            return
+        import shutil
+
+        root = self.config.trainer.default_local_dir
+        keep = {self.global_steps, self._read_best().get("step")}
+        for name in os.listdir(root):
+            m = re.fullmatch(r"global_step_(\d+)", name)
+            if m and int(m.group(1)) not in keep:
+                print(f"Removing checkpoint {name} (neither the latest nor the best)")
+                shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
     def _load_checkpoint(self):
         if self.config.trainer.resume_mode == "disable":
@@ -1571,6 +1620,11 @@ class RayPPOTrainer:
 
         self.global_steps = 0
 
+        if self.config.trainer.get("save_best", False) and (
+            self.config.trainer.test_freq != self.config.trainer.save_freq or self.config.trainer.test_freq <= 0
+        ):
+            raise ValueError("trainer.save_best needs trainer.test_freq == trainer.save_freq > 0")
+
         # load checkpoint before doing anything
         self._load_checkpoint()
 
@@ -1583,6 +1637,8 @@ class RayPPOTrainer:
             assert val_metrics, f"{val_metrics=}"
             pprint(f"Initial validation metrics: {val_metrics}")
             logger.log(data=val_metrics, step=self.global_steps)
+            if self.global_steps == 0:
+                self._update_best(val_metrics)
             if self.config.trainer.get("val_only", False):
                 return
 
@@ -1860,6 +1916,7 @@ class RayPPOTrainer:
                 ):
                     with marked_timer("testing", timing_raw, color="green"):
                         val_metrics: dict = self._validate()
+                        self._update_best(val_metrics)
                         if is_last_step:
                             last_val_metrics = val_metrics
                     metrics.update(val_metrics)
